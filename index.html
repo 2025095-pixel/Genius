@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Original Style TD Game</title>
+    <style>
+        body { font-family: sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; background-color: #333; color: white; }
+        #game-area { text-align: center; }
+        canvas { background-color: #f0f8ff; border: 2px solid #fff; }
+        #ui-bar { background-color: #222; padding: 10px; display: flex; justify-content: space-around; align-items: center; }
+        .unit-button { padding: 10px 15px; font-size: 14px; cursor: pointer; background-color: #4CAF50; color: white; border: none; border-radius: 5px; }
+        .unit-button:disabled { background-color: #aaa; cursor: not-allowed; }
+        .info-panel { font-size: 16px; }
+    </style>
+</head>
+<body>
+    <div id="game-area">
+        <canvas id="gameCanvas" width="900" height="400"></canvas>
+        <div id="ui-bar">
+            <div class="info-panel">資金: <span id="goldDisplay">0</span></div>
+            <button class="unit-button" onclick="spawnUnit(10, 2, 50, 'blue')">歩兵 (10G)</button>
+            <button class="unit-button" onclick="spawnUnit(30, 1, 150, 'cyan')">戦車 (30G)</button>
+            <div class="info-panel">拠点HP: <span id="hpDisplay">100</span></div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const goldDisplay = document.getElementById('goldDisplay');
+        const hpDisplay = document.getElementById('hpDisplay');
+
+        let gold = 50;
+        let baseHp = 100;
+        let units = [];
+        let enemies = [];
+        let gameOver = false;
+        let gameSpeed = 1;
+        let lastEnemySpawnTime = 0;
+        const ENEMY_SPAWN_INTERVAL = 3000; // 3秒ごと
+
+        class Entity {
+            constructor(x, y, width, height, speed, color, hp) {
+                this.x = x;
+                this.y = y;
+                this.width = width;
+                this.height = height;
+                this.speed = speed;
+                this.color = color;
+                this.hp = hp;
+                this.maxHp = hp;
+                this.isAlive = true;
+            }
+
+            draw() {
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x, this.y, this.width, this.height);
+                ctx.strokeStyle = '#000';
+                ctx.strokeRect(this.x, this.y, this.width, this.height);
+                // HPバーの表示
+                ctx.fillStyle = 'red';
+                ctx.fillRect(this.x, this.y - 10, this.width, 5);
+                ctx.fillStyle = 'green';
+                ctx.fillRect(this.x, this.y - 10, this.width * (this.hp / this.maxHp), 5);
+            }
+
+            update(direction) {
+                this.x += this.speed * direction * gameSpeed;
+            }
+
+            takeDamage(amount) {
+                this.hp -= amount;
+                if (this.hp <= 0) {
+                    this.isAlive = false;
+                }
+            }
+        }
+
+        // ユニット生成関数 (コスト, スピード, HP, 色)
+        function spawnUnit(cost, speed, hp, color) {
+            if (gameOver) return;
+            if (gold >= cost) {
+                gold -= cost;
+                // ユニットのY座標はランダムに少しずらして密集を防ぐ
+                const startY = 320 + Math.random() * 50;
+                // new Entity(x, y, width, height, speed, color, hp)
+                units.push(new Entity(50, startY, 40, 60, speed, color, hp));
+            }
+        }
+
+        // 敵の生成
+        function spawnEnemy() {
+            if (gameOver) return;
+            const startY = 320 + Math.random() * 50;
+            // 敵は少し強い設定
+            enemies.push(new Entity(canvas.width - 90, startY, 45, 65, 1.5, 'red', 80));
+        }
+
+        // ゲームロジックの更新
+        function updateGame() {
+            if (gameOver) return;
+
+            // 資金の自動増加
+            gold += 0.1 * gameSpeed; 
+
+            // 敵の自動生成
+            if (Date.now() - lastEnemySpawnTime > ENEMY_SPAWN_INTERVAL / gameSpeed) {
+                spawnEnemy();
+                lastEnemySpawnTime = Date.now();
+            }
+
+            // 更新処理
+            units.forEach(unit => unit.update(1)); // ユニットは右へ
+            enemies.forEach(enemy => enemy.update(-1)); // 敵は左へ
+
+            // 衝突判定と戦闘処理
+            // ここでは簡易的な衝突処理を実装
+            units.forEach(unit => {
+                enemies.forEach(enemy => {
+                    if (unit.isAlive && enemy.isAlive) {
+                        // 衝突を検知 (簡易的な当たり判定)
+                        if (unit.x < enemy.x + enemy.width &&
+                            unit.x + unit.width > enemy.x &&
+                            unit.y < enemy.y + enemy.height &&
+                            unit.y + unit.height > enemy.y) {
+                            
+                            // 衝突したらお互いにダメージを与える（ここでは単純にHPを減らす）
+                            unit.takeDamage(0.5 * gameSpeed);
+                            enemy.takeDamage(0.5 * gameSpeed);
+                            // 動きを止める（にゃんこ方式）
+                            unit.x -= unit.speed * gameSpeed; 
+                            enemy.x += enemy.speed * gameSpeed;
+                        }
+                    }
+                });
+            });
+
+            // 敵が自陣に到達した場合の処理
+            enemies.forEach(enemy => {
+                if (enemy.x <= 0 && enemy.isAlive) {
+                    baseHp -= 10;
+                    enemy.isAlive = false; // 拠点を攻撃したら消える
+                    if (baseHp <= 0) {
+                        endGame('ゲームオーバー！ 敗北...');
+                    }
+                }
+            });
+
+            // 死亡したユニット・敵の除去
+            units = units.filter(unit => unit.isAlive && unit.x < canvas.width);
+            enemies = enemies.filter(enemy => enemy.isAlive);
+            
+            // UIの更新
+            goldDisplay.textContent = Math.floor(gold);
+            hpDisplay.textContent = baseHp;
+        }
+
+        // 描画処理
+        function drawGame() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height); // 画面クリア
+
+            // フィールドの境界線（自陣・敵陣）を描画
+            ctx.fillStyle = 'rgba(0, 0, 100, 0.1)';
+            ctx.fillRect(0, 0, 100, canvas.height);
+            ctx.fillStyle = 'rgba(100, 0, 0, 0.1)';
+            ctx.fillRect(canvas.width - 100, 0, 100, canvas.height);
+
+            // キャラクター描画
+            units.forEach(unit => unit.draw());
+            enemies.forEach(enemy => enemy.draw());
+
+            if (gameOver) {
+                ctx.fillStyle = 'black';
+                ctx.font = '48px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText(gameOverMessage, canvas.width / 2, canvas.height / 2);
+            }
+        }
+
+        // ゲーム終了処理
+        function endGame(message) {
+            gameOver = true;
+            gameOverMessage = message;
+            // ボタンを無効化
+            document.querySelectorAll('.unit-button').forEach(button => button.disabled = true);
+        }
+
+        // メインゲームループ
+        function gameLoop() {
+            updateGame();
+            drawGame();
+            requestAnimationFrame(gameLoop); // スムーズなアニメーション
+        }
+
+        // ゲーム開始
+        lastEnemySpawnTime = Date.now();
+        gameLoop();
+
+    </script>
+</body>
+</html>
